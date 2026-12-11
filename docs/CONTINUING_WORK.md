@@ -17,14 +17,18 @@
 
 ## Current continuation point
 
-- Version `0.7.0` runs `whatsapp-web.js` in a Home Assistant add-on on ARM64/AMD64.
+- Version `0.8.0` runs `whatsapp-web.js` in a Home Assistant add-on on ARM64/AMD64.
 - MQTT send/receive, discovery entities, ingress QR/status UI, owner-command polling,
   specific-chat polling, group-ID correction, and an authenticated HTTP send API
   are implemented.
-- HTTP callers may use a static API key or verified Firebase ID tokens with optional
-  email/UID allowlists.
-- Startup resilience and Chromium/Puppeteer timeouts were hardened for Raspberry Pi
-  Home Assistant OS.
+- HTTP callers must present a Home Assistant access token, validated against local
+  Core on every request. Firebase and shared-key fallback have been removed.
+- Pairing is bounded to 180 seconds by default and startup errors have finite
+  retries. Browser cleanup force-terminates a hung Chromium process. Keep manual
+  startup until live relinking and a monitored resource soak test pass; an earlier
+  unauthenticated session exhausted host memory.
+- `npm test` covers HTTP authorization/validation and bounded startup with offline
+  fixtures; do not test physical devices during connector validation.
 
 ## Validation and release
 

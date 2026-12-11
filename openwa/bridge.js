@@ -4,6 +4,8 @@ const http = require('http');
 const mqtt = require('mqtt');
 const QRCode = require('qrcode');
 const { Client, LocalAuth, MessageMedia } = require('whatsapp-web.js');
+const { createSendApi } = require('./send-api');
+const { closeClient, initializeClient, PairingTimeout } = require('./startup');
 
 const {
   SESSION_ID = 'ha',
@@ -22,11 +24,11 @@ const {
   PROTOCOL_TIMEOUT = '120000',
   WEB_PORT = '8099',
   API_PORT = '8098',
-  API_KEY = '',
+  HTTP_API_ENABLED = 'false',
+  HA_AUTH_URL = 'http://homeassistant:8123',
   DEFAULT_SEND_TO = '',
-  FIREBASE_PROJECT_ID = '',
-  FIREBASE_ALLOWED_EMAILS = '',
-  FIREBASE_ALLOWED_UIDS = '',
+  PAIRING_TIMEOUT_SECONDS = '180',
+  CREATE_RETRIES = '3',
   SELF_COMMAND_PREFIX = '',
   SELF_POLL_SECONDS = '4',
   POLL_CHAT_IDS = '',
@@ -89,6 +91,11 @@ function render(s) {
     if (timer) { clearInterval(timer); timer = null; }
     return;
   }
+  if (s.status === 'pairing_stopped' || s.status === 'disconnected') {
+    c.textContent = 'WhatsApp is stopped or disconnected. Restart the add-on when ready to link; pairing is limited to three minutes by default.';
+    if (timer) { clearInterval(timer); timer = null; }
+    return;
+  }
   if (s.hasQr) {
     if (s.qrAt !== lastQrAt) {
       lastQrAt = s.qrAt;
@@ -143,90 +150,20 @@ function startWebServer() {
     .listen(port, () => log(`Web UI + health listening on :${port}`));
 }
 
-// Authenticated HTTP connector so external services can relay messages to WhatsApp.
-// POST /api/send  with  Authorization: Bearer <API_KEY>  (or header X-API-Key)
-//   body: {"message": "...", "to": "<optional>", "image": "<optional url/base64>", "caption": "..."}
-//   "to" defaults to DEFAULT_SEND_TO when omitted.
 function startApiServer() {
-  if (!API_KEY && !FIREBASE_PROJECT_ID) {
-    log('HTTP send API disabled (set api_key or firebase_project_id to enable).');
+  if (HTTP_API_ENABLED !== 'true') {
+    log('HTTP send API disabled (set http_api_enabled to enable).');
     return;
   }
   const port = parseInt(API_PORT, 10) || 8098;
-
-  const allowedEmails = FIREBASE_ALLOWED_EMAILS.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
-  const allowedUids = FIREBASE_ALLOWED_UIDS.split(',').map((s) => s.trim()).filter(Boolean);
-  let firebaseAuth = null;
-  if (FIREBASE_PROJECT_ID) {
-    try {
-      const admin = require('firebase-admin');
-      if (!admin.apps.length) admin.initializeApp({ projectId: FIREBASE_PROJECT_ID });
-      firebaseAuth = admin.auth();
-      log(`Firebase auth enabled for project ${FIREBASE_PROJECT_ID}` +
-        (allowedEmails.length ? ` (emails: ${allowedEmails.length})` : '') +
-        (allowedUids.length ? ` (uids: ${allowedUids.length})` : ''));
-    } catch (err) {
-      log('Firebase init failed:', err.message);
-    }
-  }
-
-  // Authorize by a Firebase ID token (verified against the project, optionally
-  // restricted to specific emails/uids) or, if configured, the static api_key.
-  const authorized = async (req) => {
-    const auth = req.headers['authorization'] || '';
-    const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
-    const token = bearer || req.headers['x-api-key'] || '';
-    if (!token) return false;
-    if (API_KEY && token === API_KEY) return true;
-    if (firebaseAuth) {
-      try {
-        const decoded = await firebaseAuth.verifyIdToken(token);
-        if (allowedEmails.length && !(decoded.email && allowedEmails.includes(decoded.email.toLowerCase()))) return false;
-        if (allowedUids.length && !allowedUids.includes(decoded.uid)) return false;
-        return true;
-      } catch {
-        return false;
-      }
-    }
-    return false;
-  };
-
-  http
-    .createServer((req, res) => {
-      const path = (req.url || '/').split('?')[0];
-      const json = (code, obj) => {
-        res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-        res.end(JSON.stringify(obj));
-      };
-      if (req.method === 'GET' && path === '/health') return json(200, { ok: true, status: ui.status });
-      if (req.method !== 'POST' || path !== '/api/send') return json(404, { ok: false, error: 'not found' });
-
-      let body = '';
-      let tooBig = false;
-      req.on('data', (chunk) => {
-        body += chunk;
-        if (body.length > 5 * 1024 * 1024) {
-          tooBig = true;
-          req.destroy();
-        }
-      });
-      req.on('end', async () => {
-        if (tooBig) return json(413, { ok: false, error: 'payload too large' });
-        if (!(await authorized(req))) return json(401, { ok: false, error: 'unauthorized' });
-        let data;
-        try {
-          data = JSON.parse(body || '{}');
-        } catch {
-          return json(400, { ok: false, error: 'invalid JSON' });
-        }
-        if (!data.to) data.to = DEFAULT_SEND_TO;
-        if (!data.to) return json(400, { ok: false, error: 'missing "to" and no default_send_to configured' });
-        if (!data.message && !data.image) return json(400, { ok: false, error: 'missing "message" or "image"' });
-        const result = await sendWhatsapp(data);
-        return json(result.ok ? 200 : 502, result);
-      });
-    })
-    .listen(port, () => log(`HTTP send API listening on :${port} (Bearer auth)`));
+  createSendApi({
+    haUrl: HA_AUTH_URL,
+    defaultTarget: DEFAULT_SEND_TO,
+    send: sendWhatsapp,
+    status: () => waReady,
+    log,
+  })
+    .listen(port, () => log(`HTTP send API listening on :${port} (Home Assistant authentication)`));
 }
 
 // --- MQTT ---
@@ -486,24 +423,34 @@ function wireEvents(client) {
     log('WhatsApp disconnected:', reason);
     setUi({ status: 'disconnected', qr: null });
     publishStatus(false);
+    closeClient(client, log).catch((err) => log('Disconnected browser cleanup failed:', err.message));
   });
   client.on('message', handleIncoming);
   if (selfPrefix) client.on('message_create', handleSelfMessage);
 }
 
 async function launchWhatsapp() {
-  for (let attempt = 1; ; attempt += 1) {
+  const maxAttempts = 1 + Number(CREATE_RETRIES);
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
       log(`Launching WhatsApp (whatsapp-web.js), attempt ${attempt}...`);
       waClient = buildClient();
       wireEvents(waClient);
-      await waClient.initialize();
+      await initializeClient(waClient, Number(PAIRING_TIMEOUT_SECONDS) * 1000);
       return;
     } catch (err) {
       log(`WhatsApp init attempt ${attempt} failed:`, err.message);
-      try { if (waClient) await waClient.destroy(); } catch { /* ignore */ }
-      setUi({ status: 'reconnecting', qr: null });
       publishStatus(false);
+      if (waClient) {
+        waClient.removeAllListeners();
+        await closeClient(waClient, log);
+      }
+      if (err instanceof PairingTimeout || attempt === maxAttempts) {
+        setUi({ status: 'pairing_stopped', qr: null });
+        log('WhatsApp startup stopped. Restart the add-on when ready to link.');
+        return;
+      }
+      setUi({ status: 'reconnecting', qr: null });
       const delay = Math.min(60000, 5000 * attempt);
       await sleep(delay);
     }
@@ -515,11 +462,6 @@ async function main() {
     log('Fatal: MQTT_HOST not set');
     process.exit(1);
   }
-  // Keep the process alive on unexpected errors so MQTT + the HTTP API stay up
-  // and WhatsApp can retry, instead of the whole add-on crash-looping.
-  process.on('unhandledRejection', (err) => log('unhandledRejection:', err && err.message ? err.message : err));
-  process.on('uncaughtException', (err) => log('uncaughtException:', err && err.message ? err.message : err));
-
   startWebServer();
   startApiServer();
   mqttClient = connectMqtt();

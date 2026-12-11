@@ -12,6 +12,11 @@ Send WhatsApp messages from HA and receive incoming messages as automation trigg
 
 Requires the **Mosquitto broker** add-on and the **MQTT** integration.
 
+External services can send through `POST :8098/api/send` using a Home Assistant
+access token when `http_api_enabled` is enabled. No Firebase setup is required.
+Startup is manual; QR pairing times out after three minutes by default to avoid
+leaving an unauthenticated Chromium session running indefinitely.
+
 See [openwa/DOCS.md](openwa/DOCS.md) for full usage (sending, receiving, discovery entities).
 
 ## Add-ons

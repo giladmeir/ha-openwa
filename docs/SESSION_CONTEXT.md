@@ -23,6 +23,12 @@ but this repository contains the durable implementation.
 
 ## Durable constraints
 
+- 2026-12-11 continuation: the user clarified that connector authentication should
+  use local Home Assistant, not Firebase. Version 0.8.0 replaces Firebase/static
+  keys with per-request HA access-token validation, adds offline regression tests,
+  and bounds QR pairing and startup retries. Live relinking/resource validation
+  remains required; preserve manual startup and do not test air conditioners.
+
 - This is unofficial WhatsApp Web automation; recommend a secondary number.
 - Keep `/data` session persistence compatible across upgrades.
 - Do not expose the HTTP endpoint publicly without a protected tunnel and valid auth.

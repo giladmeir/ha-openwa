@@ -27,6 +27,7 @@ RUN npm install --omit=dev --no-audit --no-fund \
     && npm cache clean --force
 
 COPY bridge.js ./
+COPY send-api.js startup.js ./
 COPY run.sh /run.sh
 RUN chmod a+x /run.sh
 

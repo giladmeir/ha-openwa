@@ -1,5 +1,5 @@
 name: WhatsApp Bridge
-version: "0.7.0"
+version: "0.8.0"
 slug: openwa
 description: Connect Home Assistant to WhatsApp via whatsapp-web.js, bridged over MQTT (send + receive)
 url: https://github.com/giladmeir/ha-openwa/tree/main/openwa
@@ -7,7 +7,7 @@ arch:
   - aarch64
   - amd64
 startup: application
-boot: auto
+boot: manual
 init: false
 ingress: true
 ingress_port: 8099
@@ -21,7 +21,7 @@ ports:
   8098/tcp: 8098
 ports_description:
   8099/tcp: Web UI + health endpoint (QR scanning, add-on watchdog)
-  8098/tcp: HTTP send API for external services (requires api_key)
+  8098/tcp: HTTP send API for external services (requires a Home Assistant access token)
 options:
   session_id: ha
   base_topic: openwa
@@ -32,11 +32,10 @@ options:
   self_command_prefix: ""
   self_poll_seconds: 4
   poll_chat_ids: ""
-  api_key: ""
+  http_api_enabled: false
+  ha_auth_url: "http://homeassistant:8123"
   default_send_to: ""
-  firebase_project_id: ""
-  firebase_allowed_emails: ""
-  firebase_allowed_uids: ""
+  pairing_timeout_seconds: 180
   protocol_timeout: 120000
   create_retries: 3
   log_level: info
@@ -50,11 +49,10 @@ schema:
   self_command_prefix: str?
   self_poll_seconds: int(0,60)
   poll_chat_ids: str?
-  api_key: str?
+  http_api_enabled: bool
+  ha_auth_url: url
   default_send_to: str?
-  firebase_project_id: str?
-  firebase_allowed_emails: str?
-  firebase_allowed_uids: str?
+  pairing_timeout_seconds: int(30,300)
   protocol_timeout: int(30000,600000)
   create_retries: int(0,10)
   log_level: list(trace|debug|info|notice|warning|error|fatal)
